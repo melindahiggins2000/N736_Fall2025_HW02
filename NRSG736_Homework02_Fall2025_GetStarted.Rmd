@@ -1,0 +1,433 @@
+---
+title: "NRSG 736 Homework 2 - Getting Started"
+author: "Melinda Higgins"
+date: "09-07-2025"
+output:
+  word_document: default
+  pdf_document: default
+  html_document: default
+editor_options: 
+  chunk_output_type: console
+header-includes:
+- \usepackage{pdflscape}
+- \newcommand{\blandscape}{\begin{landscape}}
+- \newcommand{\elandscape}{\end{landscape}}
+---
+
+```{r setup, include=FALSE}
+# set up knitting options
+# show code (echo = TRUE)
+# keep knitting even with errors (error = TRUE)
+# hide messages and warnings
+# (message = FALSE)
+# (warning = FALSE)
+knitr::opts_chunk$set(echo = TRUE,
+                      error = TRUE,
+                      message = FALSE,
+                      warning = FALSE)
+
+# load packages needed for this document
+library(dplyr)
+library(car)
+library(arsenal)
+
+# read in data
+load("helpwide.RData")
+
+# rename dataset for code examples
+helpdat <- helpwide
+
+# remove extra copy of the data
+rm(helpwide)
+```
+
+
+### Compare groups
+
+Let's compare people who did or did not have thoughts of suicide in the last 30 days at their baseline visit (`g1b`).
+
+```{r}
+# Check new variable
+table(helpdat$g1b,
+      useNA = "ifany")
+```
+
+Notice that there are 326 who did NOT have thoughts of suicide and 127 who did (YES).
+
+```{r}
+# select the main variables for this analysis
+
+h1 <- helpdat %>%
+  select(age, mcs, a15a, d1, e2b, g1b, racegrp)
+```
+
+## Considering distributions
+
+Before we summarize our data, we need to consider the distribution of the data - is it reasonably normally distributed? are there any obvious/major outliers?
+
+For this I'll provide the code here using `base R` and the `car` package. Let's look at histograms with overlaid density curves AND look at Q-Q normal probability plots.
+
+We can also formally run tests of the normal distribution assumption - the Shapiro-Wilks test.
+
+The code below shows examples for `age` (which is fairly normally distributed) and for `d1` which is a count variable and highly right-skewed.
+
+### Histograms with overlaid density curve
+
+```{r}
+hist(h1$age, probability = T,
+     main = "Ages in HELP Dataset")
+lines(density(h1$age), col=2)
+
+hist(h1$d1, probability = T,
+     main = "How many times hospitalized for medical problems (lifetime)")
+lines(density(h1$d1), col=2)
+```
+
+### Q-Q plot with `base R`
+
+```{r}
+# add QQ plot and reference line
+qqnorm(h1$age,
+       main = "Normality Plot for Age")
+qqline(h1$age)
+
+# add QQ plot and reference line
+qqnorm(h1$d1,
+       main = "Normality Plot for How many times hospitalized for medical problems (lifetime)")
+qqline(h1$d1)
+```
+
+
+\newpage
+### Q-Q plot with `car::qqPlot()` - with shaded confidence intervals
+
+Using `qqPlot()` from the `car` (companion for applied regression) package by John Fox [https://cran.r-project.org/web/packages/car/index.html](https://cran.r-project.org/web/packages/car/index.html), the potential outliers are highlighted by row number.
+
+```{r}
+# QQ Plot using car package
+car::qqPlot(h1$age,
+            main = "Normality Plot for Age")
+car::qqPlot(h1$d1,
+            main = "Normality Plot for How many times hospitalized for medical problems (lifetime)")
+```
+
+\newpage
+### Shapiro-Wilks Normality Test
+
+Both of these are statistically significant (see below), p < 0.05. However, the QQ Plot for `age` above is reasonably normally distributed whereas the one for `d1` which is a count variable for "How many times hospitalized for medical problems (lifetime)" is obviously skewed and non-normal.
+
+Remember that the Shapiro-Wilks (and similar) tests are sensitive for larger sample sizes, so even if the p-value is < 0.05, look at the QQ plots (normal probability plots) to assess whether or not the data look reasonably normal.
+
+Also check the means and medians and see if the values are similar and if the histogram is roughly symmetric - most statistical tests and models are reasonably robust to kurtosis issues (distribution is more pointy or flat when compared to the bell-shaped normal curve). The main issues to look for are skewness to the left or right (longer tails to the left or right).
+
+```{r}
+# shapiro-wilks normality test
+shapiro.test(h1$age)
+shapiro.test(h1$d1)
+```
+
+\newpage
+## Checking assumptions - equal variances for t-tests
+
+The codes _above_ for the Shapiro-Wilks tests show how to check the normality assumptions to help decide if we need to run parametric or non-parametric tests and associated descriptive statistics.
+
+However, when we run a t-test, we also need to check the assumption or equal variance. To do this we should:
+
+1. check the ratio of the 2 group standard deviations (ideally < than 2:1 ratio)
+2. and perform the test of equal variance - here I'm using the base R function `bartlett.test()`.
+
+Ratio of the 2 standard deviations - I'm using the `purrr::map()` function here. The code below is an example for the `age` variable and for the `g1b` suicide YES/NO group variable.
+
+```{r}
+library(purrr)
+sd2grp <- h1 %>%
+  split(.$g1b) %>%
+  purrr::map(~sd(.$age))
+
+# make data.frame
+sd2grp.df <- data.frame(sd2grp)
+
+# show this as a table
+knitr::kable(sd2grp.df,
+             col.names = c("SD for AGE for Suicide No",
+                           "SD for AGE for Suicide Yes"),
+             caption = "Standard Deviations for Age by Suicide YES/NO Group")
+
+ratiosd <- ifelse(
+  sd2grp.df[,1] > sd2grp.df[,2],
+  sd2grp.df[,1] / sd2grp.df[,2],
+  sd2grp.df[,2] / sd2grp.df[,1]
+)
+
+bt_age <- bartlett.test(age ~ g1b, data=h1)
+```
+
+For the `age` variable:
+
+* The standard deviations for the two suicide YES/NO groups were `r sd2grp.df[,1]` and `r sd2grp.df[,2]`, where the ratio was `r ratiosd` which is < less than 2.
+* The p-value for Bartlett's test of equal variance was `r bt_age$p.value`.
+
+
+\newpage
+## Checking assumptions - small cell counts for Chi-square tests
+
+When using the full HELP dataset, the EXPECTED counts are ok, but as an example, let's look at a subset of the dataset - some of the cell counts get small for a few of the race categories. Here is an example looking at the first 100 subjects. This example code is shown for `racegrp`.
+
+**REMEMBER** - Check the assumptions with your dataset - use the full HELP dataset - remove the `[1:100]` data filter code below.
+
+Notice that R generates a Warning - this is due to small cell counts even though this warning message is not that helpful or informative.
+
+```
+Warning message:
+In chisq.test(h1$racegrp[1:100], h1$g1b[1:100]) :
+  Chi-squared approximation may be incorrect
+```
+
+```{r warning = TRUE}
+cs_race <-
+  chisq.test(h1$racegrp[1:100], h1$g1b[1:100])
+
+cs_race
+
+# count the number of cells
+# with expected counts < 5
+# get % of total number of cells
+pctexp <- sum(cs_race$expected < 5) * 100 / length(cs_race$expected)
+pctexp
+```
+
+_The output below from the `gmodels` package shows the EXPECTED and ACTUAL counts - compare these!_
+
+
+```{r}
+# you can also see if there is a warning
+# using the gmodels package
+# with the SPSS format
+library(gmodels)
+gmodels::CrossTable(h1$racegrp[1:100], h1$g1b[1:100],
+                    expected=TRUE,
+                    prop.r=FALSE,
+                    prop.t=FALSE,
+                    prop.chisq=FALSE,
+                    chisq=TRUE,
+                    fisher=TRUE,
+                    format = "SPSS")
+```
+
+Note: The percent of expected counts < 5 when looking at the first 100 rows of the HELP dataset is `r pctexp`%. If this is 20% or more (if more than 1 cell of the 4-x-2 table of race by group), you should run a Fisher's exact test - look at the p-value above for the "Fisher" output. Although as you can see above the p-values for either the Chi-square or the Fisher's exact test are very similar.
+
+
+\newpage
+## Descriptive Stats Table - using `arsenal` package
+
+Learn more on how to make these tables with the `arsenal` pacakge - read the vignette on the [`tableby` function](https://cran.r-project.org/web/packages/arsenal/vignettes/tableby.html).
+
+Compare by `g1b` suicide YES/NO group.
+
+Notice that I have used `anova()` for the normally distributed variables, `kwt()` for the non-normal/skewed variables, and either the `chisq()` Chi-square test or `fe()` Fisher's exact test for the categorical variables.
+
+Here is an example for the first 100 subjects - note the use of the `fe()` option to get the Fisher's exact test p-value instead of the `chisq()`.
+
+Notice the inclusion of footnotes below.
+
+```{r results = "asis"}
+# make sure results = "asis" for chunk option
+# custom statistics defined below
+# compare chisq() and fe()
+# comment out the one not used to see results
+# example here for 1st 100 subjects in h1
+tb1 <- tableby(
+  g1b ~ 
+    anova(age, "Nmiss", "meansd") + # age parametric stats
+    anova(mcs, "Nmiss", "meansd") + # mcs parametric stats
+    kwt(d1, "Nmiss", "medianq1q3") + # d1 non-parametric stats
+    kwt(a15a, "Nmiss", "medianq1q3") + # a15a non-parametric stats
+    # chisq(racegrp, "Nmiss", "countpct"), # racegrp categorical stats
+    fe(racegrp, "Nmiss", "countpct"), # racegrp Fisher's exact stats
+  data = h1[1:100,]
+)
+
+# add footnotes for the different tests
+summary(tb1,
+        pfootnote = TRUE)
+```
+
+\newpage
+
+Use all data - change back to the `chisq()` instead of using `fe()`.
+
+And I've added code below to add labels to make the table nicer - and added a title to the table.
+
+```{r}
+# use the attr() function from arsenal package
+# to add labels to the variables
+attr(h1$age,'label')  <- "Age"
+attr(h1$mcs,'label')  <- "SF36: Mental Health Component Score"
+attr(h1$d1,'label')  <- "d1: How many times in your life have you been hospitalized for medical problems?"
+attr(h1$a15a,'label')  <- "a15a: In the last six months, how many nights have you spent in an overnight shelter?"
+attr(h1$racegrp,'label')  <- "Race"
+attr(h1$g1b,'label')  <- "Experienced serious thoughts of suicide (last 30 days)"
+
+```
+
+\newpage
+
+```{r results = "asis"}
+# make sure results = "asis" for chunk option
+# custom statistics defined below
+# compare chisq() and fe()
+# comment out the one not used to see results
+# example here for all subjects in h1
+tb1 <- tableby(
+  g1b ~ 
+    anova(age, "Nmiss", "meansd") + # age parametric stats
+    anova(mcs, "Nmiss", "meansd") + # mcs parametric stats
+    kwt(d1, "Nmiss", "medianq1q3") + # d1 non-parametric stats
+    kwt(a15a, "Nmiss", "medianq1q3") + # a15a non-parametric stats
+    chisq(racegrp, "Nmiss", "countpct"), # racegrp categorical stats
+    # fe(racegrp, "Nmiss", "countpct"), # racegrp Fisher's exact stats
+  data = h1
+)
+
+# add footnotes for the different tests
+summary(tb1,
+        pfootnote = TRUE,
+        title = "Compare Subject Characteristics by Suicide Group")
+```
+
+\newpage
+\blandscape
+
+Example with `gtsummary` package
+
+```{r}
+# useful in Rmarkdown
+# also makes an HTML table
+# gtsummary package
+# gtsummary package already loaded above
+library(gtsummary)
+
+h1 %>%
+  tbl_summary(
+    by = g1b,
+    label = list(
+      age = "Age in years",
+      mcs = "Mental Component Score - SF36 QOL",
+      a15a = "In the last 6m how many nights have you spentin an overnight shelter",
+      d1 = "How many times hospitalized for medical problems (lifetime)",
+      e2b = "Number of times in past 6 months entered a detox program",
+      racegrp = "Race"),
+    type = list(
+      c(age, mcs) ~ "continuous",
+      c(a15a, d1, e2b) ~ "continuous2",
+      c(racegrp) ~ "categorical"
+    ),
+    digits = list(
+      all_continuous() ~ 2,
+      all_continuous2() ~ 2,
+      all_categorical() ~ 1
+    ),
+    statistic = list(
+      all_continuous() ~ "{mean} ({sd})",
+      all_continuous2() ~ "{median} [{p25}, {p75}]",
+      all_categorical() ~ "{n} ({p}%)"
+    )
+  ) %>%
+  add_p(pvalue_fun = label_style_pvalue(digits = 3),
+        test = list(all_continuous() ~ "t.test",
+                    all_continuous2() ~ "wilcox.test",
+                    all_categorical() ~ "chisq.test"))
+```
+
+\elandscape
+
+\newpage
+\blandscape
+
+Add effect sizes to table
+
+```{r}
+# create custom functions
+my_escd <- function(data, variable, by, ...) {
+  effectsize::cohens_d(data[[variable]] ~ as.factor(data[[by]]),
+                       pooled_sd = TRUE,
+                       paired = FALSE,
+                       data = data) |> 
+    as.data.frame() %>%
+    dplyr::mutate(
+      stat = glue::glue(
+        "d={style_sigfig(Cohens_d, digits = 3)}, 
+        [{style_sigfig(CI_low, digits = 3)}, {style_sigfig(CI_high, digits = 3)}]"
+        )
+    ) %>%
+    dplyr::pull(stat)
+}
+
+my_estau <- function(data, variable, by, ...) {
+  correlation::correlation(
+    data = data.frame(h1[[variable]], 
+                      as.numeric(h1[[by]])), 
+    method = "kendall") %>%
+    as.data.frame() %>%
+    dplyr::mutate(
+      stat = glue::glue(
+        "tau={style_sigfig(tau, digits = 3)},
+        [{style_sigfig(CI_low, digits = 3)}, {style_sigfig(CI_high, digits = 3)}]"
+      )
+    ) %>%
+    dplyr::pull(stat)
+}
+
+my_escw <- function(data, variable, by, ...) {
+  table(h1[[variable]], h1[[by]]) %>%
+  effectsize::cohens_w() %>%
+  as.data.frame() %>%
+    dplyr::mutate(
+      stat = glue::glue(
+        "w={style_sigfig(Cohens_w, digits = 3)},
+        [{style_sigfig(CI_low, digits = 3)}, {style_sigfig(CI_high, digits = 3)}]"
+      )
+    ) %>%
+    dplyr::pull(stat)
+}
+
+h1 %>%
+  tbl_summary(
+    by = g1b,
+    label = list(
+      age = "Age in years",
+      mcs = "Mental Component Score - SF36 QOL",
+      a15a = "In the last 6m how many nights have you spentin an overnight shelter",
+      d1 = "How many times hospitalized for medical problems (lifetime)",
+      e2b = "Number of times in past 6 months entered a detox program",
+      racegrp = "Race"),
+    type = list(
+      c(age, mcs) ~ "continuous",
+      c(a15a, d1, e2b) ~ "continuous2",
+      c(racegrp) ~ "categorical"
+    ),
+    digits = list(
+      all_continuous() ~ 2,
+      all_continuous2() ~ 2,
+      all_categorical() ~ 1
+    ),
+    statistic = list(
+      all_continuous() ~ "{mean} ({sd})",
+      all_continuous2() ~ "{median} [{p25}, {p75}]",
+      all_categorical() ~ "{n} ({p}%)"
+    )
+  ) %>%
+  add_p(pvalue_fun = label_style_pvalue(digits = 3),
+        test = list(all_continuous() ~ "t.test",
+                    all_continuous2() ~ "wilcox.test",
+                    all_categorical() ~ "chisq.test")) %>%
+  add_stat(fns = list(all_continuous() ~ my_escd,
+                      all_continuous2() ~ my_estau,
+                      all_categorical() ~ my_escw)) |>
+  modify_header(add_stat_1 = "**Effect Size**")
+
+```
+
+\elandscape
+
+
